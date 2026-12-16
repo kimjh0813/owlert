@@ -67,6 +67,7 @@ class Owlert:
         self.last_alert = (None, 0)     # ((app, room), 시각)
         self.ad_res = [re.compile(p) for p in cfg["ad_patterns"]]
         self.was_hidden = False
+        self.cur_app = None             # 지금 화면에 띄운 것의 앱 (None = AI·일정)
         board.on_switch(lambda h: None)
 
     # ─── 숨김 여부: 보드 스위치, 또는 ~/.owlert/hide 파일 (나중에 카메라가 씀) ───
@@ -170,8 +171,9 @@ class Owlert:
             self.was_hidden = hidden
             log("표시 숨김" if hidden else "표시 다시 켬")
             if hidden:
-                self.queue = [q for q in self.queue if q[0] is None]   # 메시지 화면은 버림 (일정·AI 는 남김)
-                self.b.sleep()
+                self.queue = [q for q in self.queue if q[0] not in MESSENGERS]   # 메신저 화면만 버림 (일정·AI 는 남김)
+                if self.cur_app in MESSENGERS:
+                    self.b.sleep()                                           # 보던 메신저 화면은 바로 지움
             self.busy_until = 0
             self.idle_state = None
 
@@ -183,7 +185,7 @@ class Owlert:
         if now < self.busy_until:
             return
         if self.queue:
-            _, fn, secs = self.queue.pop(0)
+            self.cur_app, fn, secs = self.queue.pop(0)
             fn()
             self.busy_until = now + secs
             self.idle_state = None

@@ -175,12 +175,11 @@ void drawHappy() {
 }
 
 void drawAlert() {
-  bool showName = alertHasName && !hidden;
+  bool showName = alertHasName;   // 숨길지는 맥이 정함 (메신저만 숨기고 AI·일정은 보임)
   int cy = showName ? 20 : 28;
   int lx = showName ? 30 : 40, rx = showName ? 66 : 88, r = showName ? 12 : 14;
   drawOpenEyes(lx, rx, cy, r, 3, 0, 0, false);   // 놀라서 동그래진 눈
   drawBeak((lx + rx) / 2, cy + r + 1);
-  if (hidden) return;
   int n; const char *const *ic = iconFor(alertKind, n);
   int by = (showName ? 8 : 16) - (int)lroundf(fabsf(sinf(t * 7)) * 5);
   pix(ic, n, 98, by, 2);
@@ -224,7 +223,6 @@ void handleFrame() {
     case 0x12:
       if (rxLen >= 2 + 1024) {
         uint16_t ms = p[0] | (p[1] << 8);
-        if (hidden) break;                 // 스위치로 꺼 두면 그림(글자)은 버린다
         memcpy(pageBmp, p + 2, 1024);
         setMode(M_PAGE, ms);
       }
@@ -275,7 +273,6 @@ void pollSwitch() {
   if (millis() - changedAt > 40 && stable != now) {   // 떨림 걸러냄
     stable = now; hidden = now;
     Serial.printf("@owl sw hidden=%d\n", hidden);
-    if (hidden && mode == M_PAGE) setMode(M_SLEEP, 0);
   }
 }
 
