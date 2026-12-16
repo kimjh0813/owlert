@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "sh \"$HOME/Desktop/study/owlert/mac/ai_done.sh\" start claude" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "sh \"$HOME/Desktop/study/owlert/mac/ai_done.sh\" done claude" } ] }
+    ]
+  }
+}

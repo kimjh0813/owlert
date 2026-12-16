@@ -1,0 +1,6 @@
+pyserial
+pillow
+fonttools
+icalendar
+recurring-ical-events
+pyobjc-framework-ApplicationServices

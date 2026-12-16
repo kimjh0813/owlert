@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+preview/
+firmware/backup/*.bin
+.DS_Store
+bridge/kakao_tree.txt
+firmware/owlert/build/

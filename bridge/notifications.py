@@ -1,0 +1,109 @@
+"""맥 알림 센터 기록(SQLite)에서 새 알림 읽기.
+
+macOS 15 이후 위치: ~/Library/Group Containers/group.com.apple.usernoted/db2/db
+  app(app_id, identifier) / record(rec_id, app_id, data=바이너리 plist, delivered_date ...)
+  data 의 "req" 안에 titl(제목) subt(부제) body(본문)
+읽으려면 '전체 디스크 접근 권한' 이 필요 (터미널에서 돌리면 그 터미널 앱, 자동 실행이면 Python.app).
+"""
+import os
+import plistlib
+import sqlite3
+from dataclasses import dataclass, field
+
+DB = os.path.expanduser("~/Library/Group Containers/group.com.apple.usernoted/db2/db")
+
+KAKAO = "com.kakao.kakaotalkmac"
+MAIL = "com.apple.mail"
+CHROME = "com.google.chrome.framework.alertnotificationservice"
+GPT = {"com.openai.codex", "com.openai.chat"}   # ChatGPT / Codex 앱: 답이 끝나면 titl=대화 제목, body=답
+
+
+@dataclass
+class Message:
+    app: str          # "kakao" | "mail"
+    room: str         # 카톡: 대화방(1:1이면 상대 이름) / 메일: 발신자
+    sender: str       # 카톡: 보낸 사람 / 메일: 발신자
+    body: str         # 카톡: 메시지 / 메일: 제목
+    ts: float = 0.0
+    raw: dict = field(default_factory=dict, repr=False)
+
+
+class PermissionError_(Exception):
+    pass
+
+
+def parse(ident, data):
+    """(identifier, plist bytes) → Message | None"""
+    try:
+        req = plistlib.loads(data).get("req", {})
+    except Exception:
+        return None
+    titl = (req.get("titl") or "").strip()
+    subt = (req.get("subt") or "").strip()
+    body = (req.get("body") or "").strip()
+    ident = (ident or "").lower()
+    if ident == KAKAO:
+        # 1:1  → titl=상대, subt 없음
+        # 단톡 → titl=방 이름, subt=보낸 사람 (카톡 버전에 따라 다를 수 있어 --dump 로 확인)
+        sender = subt or titl
+        return Message("kakao", titl or sender, sender, body, raw=req)
+    if ident == MAIL:
+        # Apple Mail: titl=보낸 사람, subt=제목, body=미리보기
+        subject = subt or (body.splitlines()[0] if body else "")
+        return Message("mail", titl, titl, subject, raw=req)
+    if ident in GPT:
+        return Message("gpt", titl or "GPT", "", body, raw=req)
+    if ident == CHROME and "mail.google.com" in subt:
+        # 크롬 지메일: titl=보낸 사람, subt=mail.google.com, body=제목(+미리보기)
+        return Message("mail", titl, titl, body.splitlines()[0] if body else "", raw=req)
+    return None
+
+
+class NotificationDB:
+    def __init__(self):
+        self.c = None
+        self.last = 0
+
+    def open(self):
+        try:
+            self.c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=2)
+            self.last = self.c.execute("select coalesce(max(rec_id), 0) from record").fetchone()[0]
+        except sqlite3.Error as e:
+            self.c = None
+            raise PermissionError_(str(e))
+
+    def poll(self):
+        """새로 쌓인 알림들 → [Message]"""
+        if self.c is None:
+            self.open()
+        rows = self.c.execute(
+            "select r.rec_id, a.identifier, r.data, r.delivered_date from record r "
+            "join app a on a.app_id = r.app_id where r.rec_id > ? order by r.rec_id",
+            (self.last,)).fetchall()
+        out = []
+        for rid, ident, data, delivered in rows:
+            self.last = max(self.last, rid)
+            m = parse(ident, data)
+            if m:
+                m.ts = delivered + 978307200 if delivered else 0   # Cocoa 기준 시각(2001) → unix
+                out.append(m)
+        return out
+
+
+def dump(n=20, only=None):
+    """최근 알림 n개를 날것 그대로 출력 — 카톡이 어느 칸에 방/보낸 사람을 넣는지 확인용"""
+    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    q = ("select r.rec_id, a.identifier, r.data from record r join app a on a.app_id = r.app_id "
+         "order by r.rec_id desc limit ?")
+    for rid, ident, data in c.execute(q, (n * 5 if only else n,)).fetchall():
+        if only and only not in (ident or "").lower():
+            continue
+        try:
+            req = plistlib.loads(data).get("req", {})
+        except Exception:
+            req = {}
+        print(f"#{rid} {ident}")
+        for k in ("titl", "subt", "body"):
+            if req.get(k):
+                print(f"   {k}: {req[k]!r}")
+        print(f"   parsed: {parse(ident, data)}")

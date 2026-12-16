@@ -1,1 +1,164 @@
 # owlert
+
+평소엔 잠들어 있다가 알림이 오면 깨어나 보여 주는 부엉이 데스크톱 비서.
+ESP32-CAM + SSD1306 OLED(128×64), 맥에서 돌아가는 Python bridge.
+
+```
+맥 (bridge/owlert.py)                                      ESP32-CAM ──I2C──▶ OLED 128×64
+  알림 센터 기록 → 카톡/메일 읽기                ──USB 시리얼──▶  부엉이 얼굴(잠/깸/놀람/좋아함)
+  방별 미확인 모음 · 5분 조용하면 요약                          맥이 그린 화면(한글) 표시
+  한글 화면을 1비트 그림으로 렌더                  ◀──────────  스위치 상태 (표시 켬/끔)
+  캘린더 · AI 작업 끝
+```
+
+## 1차 테스트: 카톡 알림이 보드에 뜨는지
+
+### 0. 준비 (한 번)
+
+```bash
+cd ~/Desktop/study/owlert
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+**전체 디스크 접근 권한** — 맥은 알림 기록 파일을 보호해서, 이 권한 없이는 카톡 알림을 읽을 수 없습니다.
+시스템 설정 › 개인정보 보호 및 보안 › 전체 디스크 접근 권한 에서 bridge 를 실행할 **터미널 앱**(Terminal / iTerm / VS Code …)을 켜고, 그 터미널을 완전히 껐다 다시 여세요.
+
+카카오톡 쪽: 맥 시스템 설정 › 알림 › 카카오톡 알림 허용, 카카오톡 설정 › 알림 › **메시지 미리보기** 켜기 (끄면 내용 없이 "새 메시지" 로만 옴).
+
+### 1. 점검
+
+```bash
+cd bridge && ../.venv/bin/python owlert.py --check
+```
+
+`✔ 알림 센터 db 읽기 가능` 과 보드 `hello oled=1 …` 가 나오면 준비 끝.
+
+### 2. 보드 화면만 먼저 보기 (가짜 카톡)
+
+```bash
+../.venv/bin/python owlert.py --test
+```
+
+놀란 부엉이 + 방 이름 → 메시지 내용 → 요약 카드 → 작업 끝 화면 → 좋아함 → 잠 순서로 나옵니다.
+
+### 3. 진짜 카톡
+
+```bash
+../.venv/bin/python owlert.py
+```
+
+다른 폰/사람에게 카톡을 받아 보세요. **카톡 창이 맨 앞에 있으면 알림이 안 오므로** 다른 앱을 앞에 두고 테스트합니다.
+로그에 `카톡 [방] 보낸사람: 내용` 이 찍히고 보드가 깨어나면 성공. 카톡을 앞으로 띄우면 미확인이 지워지고 다시 잠듭니다.
+
+단톡방에서 방 이름/보낸 사람이 뒤바뀌어 보이면 아래 결과를 알려 주세요 (카톡 버전마다 칸이 달라서 맞춰야 함):
+
+```bash
+../.venv/bin/python owlert.py --dump kakao
+```
+
+bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
+
+```bash
+../.venv/bin/python owlert.py --inject "피지컬미디어 팀" "김누누" "내일 회의 3시 어때요?"
+```
+
+### 카톡 빠르게 받기 (배너 없이)
+
+맥 알림 기록은 맥이 약 5초씩 모았다가 저장해서, 그것만 읽으면 5초 늦습니다. 그래서 두 길을 같이 씁니다.
+
+- **빠른 경로 (1초 이내)**: 카톡 창의 채팅 목록을 접근성으로 0.3초마다 읽어, 방의 '안읽음 N'이 늘면 바로 표시. 단톡 보낸 사람은 몇 초 뒤 알림 기록이 오면 채워짐.
+- 빠른 경로가 켜져 있으면 카톡은 **방마다** 지움: 폰이나 맥에서 그 방을 읽어 '안읽음'이 사라지면 부엉이에서도 그 방만 지움 (카톡 창이 앞에 있다고 한꺼번에 지우지 않음).
+  필요: 카톡 앱 켜짐 + 메인 창 있음(가려져도 됨), Python.app 에 **손쉬운 사용** 권한. 단톡은 보낸 사람 없이 내용만.
+- **기록 경로 (약 5초)**: 알림 기록에서 읽음. 빠른 경로가 이미 보여 준 건 건너뛰고, 놓친 것만 표시.
+
+맥 화면에 아무것도 안 띄우려면 시스템 설정 › 알림 › 카카오톡: **알림 허용 켬**, 데스크탑·알림 센터·잠금 화면 **체크 해제**.
+(알림 허용을 끄면 기록 경로가 아무것도 못 받음)
+
+## 기능 현황
+
+| # | 기능 | 상태 |
+|---|---|---|
+| 1 | 평소 잠, 알림 오면 깸 | ✅ |
+| 2 | 카톡(방/보낸 사람 + 내용), 메일(발신자 + 제목) | ✅ 카톡 1차 테스트 대상 · Apple Mail/크롬 지메일 알림도 읽음 (미검증) |
+| 3 | 구글 캘린더 30분·10분 전 | ✅ 비공개 iCal 주소 설정 시 (아래) |
+| 4 | AI 작업 끝 | ✅ Claude Code 훅 · Codex CLI notify (ChatGPT 앱은 알림 훅이 없어 제외) |
+| 5 | 방별 미확인 모음 · 5분 조용하면 요약 · 광고 제외 | ✅ 기본은 API 없는 간이 요약, `"summary": "gpt"` 로 GPT |
+| 6 | 요약 화면 자동 전환 | ✅ 8초 간격, 끝나면 처음부터 |
+| 7 | 앱 열면 그 앱 미확인 전부 지움 | ✅ Mail / 크롬 지메일 탭 · 카톡은 빠른 경로가 켜지면 읽은 방만 지움 |
+| 8 | 카메라로 다른 사람 감지 시 숨김 | ⏳ 자리만: `~/.owlert/hide` 파일이 있으면 숨김 (나중에 YOLO 스크립트가 만들고 지움) |
+| 9 | 스위치로 표시 켜고 끄기 | ✅ GPIO12 ↔ GND (닫힘 = 숨김) |
+
+숨김 중(스위치·카메라)에도 미확인 수집·요약은 계속되고, 부엉이만 깨어났다 잡니다.
+
+## 설정 — `~/.owlert/config.json` (전부 선택)
+
+```json
+{
+  "gcal_ics": "https://calendar.google.com/calendar/ical/.../basic.ics",
+  "summary": "gpt",
+  "openai_api_key": "sk-...",
+  "openai_model": "gpt-5-mini",
+  "quiet_secs": 300,
+  "rotate_secs": 8,
+  "ai_done_min_secs": 0,
+  "show_content": true
+}
+```
+
+- **구글 캘린더**: 캘린더 설정 › 내 캘린더 › 통합 › *iCal 형식의 비공개 주소* 복사.
+- **Claude Code 작업 끝**: [`mac/claude-hooks.json`](mac/claude-hooks.json) 의 `hooks` 를 `~/.claude/settings.json` 에 합치기.
+- **Codex CLI**: `~/.codex/config.toml` 에 `notify = ["sh", "/Users/<you>/Desktop/study/owlert/mac/ai_done.sh", "done", "codex"]`.
+
+## 하드웨어
+
+| OLED | ESP32-CAM |
+|---|---|
+| VCC | 3V3 |
+| GND | GND |
+| SDA | GPIO13 |
+| SCL | GPIO14 |
+
+펌웨어가 부팅 때 GPIO 15/14/13/12/2 의 모든 짝을 훑어 OLED 를 스스로 찾습니다 (지금 배선: SDA=13, SCL=14).
+스위치는 OLED 가 안 쓰는 첫 핀(지금 GPIO12) ↔ GND. 부팅 로그 `@owl pins gpio15=1 gpio12=1 gpio2=…` 로 어느 핀이 GND 에 닿았는지 볼 수 있어요.
+
+### 펌웨어 굽기
+
+```bash
+A="/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"
+"$A" compile --fqbn esp32:esp32:esp32cam firmware/owlert && "$A" upload --fqbn esp32:esp32:esp32cam -p /dev/cu.usbserial-130 firmware/owlert
+```
+
+(bridge 가 켜져 있으면 포트를 잡고 있으니 먼저 끄기.)
+처음 보드에 있던 펌웨어는 `firmware/backup/original_firmware_4MB.bin` 에 통째로 백업해 두었습니다 (git 에는 안 올라감). 되돌리기:
+`esptool --port /dev/cu.usbserial-130 write-flash 0 firmware/backup/original_firmware_4MB.bin`
+
+### 시리얼 프레임 (115200)
+
+`A5 5A | type | len(2, LE) | payload | xor(payload)` —
+`0x10` 얼굴, `0x11` 알림(종류 + ms + 128×16 이름), `0x12` 화면(ms + 1024B), `0x13` 잠, `0x14` 미확인 수, `0x15` ping.
+보드 → 맥: `@owl hello …`, `@owl sw hidden=0/1`, `@owl rx …`.
+
+## 자동 실행
+
+```bash
+mac/install.sh       # 로그인 때 자동 실행, 로그 ~/.owlert/bridge.log
+mac/install.sh off
+```
+
+자동 실행은 터미널 밖에서 돌기 때문에, 스크립트가 알려 주는 **Python.app** 에 전체 디스크 접근 권한을 따로 줘야 합니다.
+
+## 파일
+
+| 파일 | 하는 일 |
+|---|---|
+| `bridge/owlert.py` | 메인 루프, 화면 순서 정하기, 점검/테스트 명령 |
+| `bridge/notifications.py` | 알림 센터 db 읽기 (카톡/메일) |
+| `bridge/store.py` | 방별 미확인, 방별 5분 타이머, 앱 단위 지우기 |
+| `bridge/summarizer.py` | 간이 요약 / GPT 요약 |
+| `bridge/sources.py` | 맨 앞 앱, 이벤트 파일, 구글 캘린더 |
+| `bridge/render.py` | 한글 화면 그리기 (`--preview` 로 PNG 확인) |
+| `bridge/board.py` | 시리얼 프레임 |
+| `firmware/owlert/owlert.ino` | 부엉이 얼굴, 화면 표시, 스위치 |
+| `mac/ai_done.sh` | AI 작업 시작/끝 기록 (Claude 훅, Codex notify) |
+
+참고: [nu87-desk-penguin](https://github.com/haeun2525/nu87-desk-penguin) — 알림 센터 db 를 읽고 한글을 맥에서 그려 보내는 방식을 참고했습니다.
