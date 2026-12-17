@@ -9,7 +9,7 @@ import serial
 
 import render
 
-FACE, ALERT, PAGE, SLEEP, BADGE, PING = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
+FACE, ALERT, PAGE, SLEEP, BADGE, PING, SNAP = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16
 FACE_SLEEP, FACE_AWAKE, FACE_HAPPY = 0, 1, 2
 KIND = {"kakao": b"k", "mail": b"m", "slack": b"s", "calendar": b"c", "ai": b"a"}
 
@@ -31,6 +31,9 @@ class Board:
         self.tx_count = 0
         self._lock = threading.Lock()
         self._on_switch = None
+        self.cam = None              # 보드 hello 의 cam=1 (카메라 넣은 펌웨어) / None = 모름
+        self._jpg = None
+        self._jpg_ev = threading.Event()
 
     # ─── 연결 ───
     def connect(self, wait=True):
@@ -61,19 +64,50 @@ class Board:
         return self.s is not None
 
     def _reader(self):
-        buf = b""
+        """보드 → 맥: 한 줄 텍스트 "@owl …". 단 "@owl jpg len=N" 줄 뒤에는 JPEG N 바이트가 그대로 옴"""
+        buf, jpg, need, t_jpg = b"", b"", 0, 0
         while self.s is not None:
             try:
-                chunk = self.s.read(256)
-            except (serial.SerialException, OSError, TypeError):
+                chunk = self.s.read(self.s.in_waiting or 1)
+            except (serial.SerialException, OSError, TypeError, AttributeError):
                 break
+            if need and time.time() - t_jpg > 2:          # 사진이 중간에 끊김 → 버리고 다시 줄 읽기
+                need, jpg = 0, b""
+                self._got_jpg(None)
             if not chunk:
                 continue
             buf += chunk
-            while b"\n" in buf:
+            while buf:
+                if need:
+                    part, buf = buf[:need], buf[need:]
+                    jpg += part
+                    need -= len(part)
+                    t_jpg = time.time()
+                    if need:
+                        break
+                    self._got_jpg(jpg)
+                    jpg = b""
+                    continue
+                if b"\n" not in buf:
+                    break
                 line, buf = buf.split(b"\n", 1)
-                self._line(line.decode("utf-8", "replace").strip())
+                line = line.decode("utf-8", "replace").strip()
+                if line.startswith("@owl jpg "):
+                    try:
+                        n = int(line.split("len=", 1)[1].split()[0])
+                    except (IndexError, ValueError):
+                        n = 0
+                    if 0 < n <= 200_000:
+                        need, jpg, t_jpg = n, b"", time.time()
+                    else:
+                        self._got_jpg(None)                # 카메라 없음 / 못 찍음
+                    continue
+                self._line(line)
         self.s = None
+
+    def _got_jpg(self, data):
+        self._jpg = data
+        self._jpg_ev.set()
 
     def _line(self, line):
         if not line.startswith("@owl "):
@@ -85,6 +119,8 @@ class Board:
             self.pins = line[10:]
             return
         parts = dict(p.split("=", 1) for p in line[5:].split() if "=" in p)
+        if "cam" in parts:
+            self.cam = parts["cam"] == "1"
         if "hidden" in parts:
             h = parts["hidden"] == "1"
             if line.startswith("@owl hello"):
@@ -140,6 +176,14 @@ class Board:
 
     def page(self, img, secs=6):
         self._send(PAGE, struct.pack("<H", int(min(secs, 65) * 1000)) + render.to_bytes(img))
+
+    def snap(self, timeout=5):
+        """보드 카메라 사진 한 장 → JPEG bytes (카메라 없음·대답 없음이면 None)"""
+        self._jpg = None
+        self._jpg_ev.clear()
+        self._send(SNAP)
+        self._jpg_ev.wait(timeout)
+        return self._jpg
 
 
 class DryBoard(Board):
@@ -199,3 +243,6 @@ class DryBoard(Board):
     def page(self, img, secs=6):
         self._send(PAGE)
         self.log(f"[dry] PAGE {min(secs, 65):g}초{self._save(img, 'page')}")
+
+    def snap(self, timeout=5):
+        return None                  # 가짜 보드엔 카메라 없음 (--dry 에선 "camera": "mac" 을 쓰기)

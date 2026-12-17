@@ -90,8 +90,10 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
   필요: 카톡 앱 켜짐 + 메인 창 있음(가려져도 됨), Python.app 에 **손쉬운 사용** 권한. 단톡은 보낸 사람 없이 내용만.
 - **기록 경로 (약 5초)**: 알림 기록에서 읽음. 빠른 경로가 이미 보여 준 건 건너뛰고, 놓친 것만 표시.
 
-맥 화면에 아무것도 안 띄우려면 시스템 설정 › 알림 › 카카오톡: **알림 허용 켬**, 데스크탑·알림 센터·잠금 화면 **체크 해제**.
-(알림 허용을 끄면 기록 경로가 아무것도 못 받음)
+맥 화면에 배너를 안 띄우려면 시스템 설정 › 알림 › 카카오톡(메일·Slack 도 같음): **알림 허용 켬**, **알림 센터만 체크**, 데스크탑·잠금 화면 체크 해제.
+(셋 다 끄거나 알림 허용을 끄면 알림 기록이 안 남아 기록 경로가 아무것도 못 받음)
+
+메일은 크롬 Gmail 알림이 아니라 맥 **메일** 앱(Gmail 계정 추가)으로 받습니다. 크롬 Gmail 알림은 Gmail 이 몇 초 뒤 스스로 닫아서 기록이 남기 전에 사라집니다.
 
 ## 기능 현황
 
@@ -104,7 +106,7 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
 | 5 | 방별 미확인 모음 · 5분 조용하면 요약 · 광고 제외 | ✅ 기본은 API 없는 간이 요약, `"summary": "gpt"` 로 GPT |
 | 6 | 요약 화면 자동 전환 | ✅ 8초 간격, 끝나면 처음부터 |
 | 7 | 앱 열면 그 앱 미확인 전부 지움 | ✅ Mail / 크롬 지메일 탭 / Slack · 카톡은 빠른 경로가 켜지면 읽은 방만 지움 |
-| 8 | 카메라로 다른 사람 감지 시 숨김 | ⏳ 자리만: `~/.owlert/hide` 파일이 있으면 숨김 (나중에 YOLO 스크립트가 만들고 지움) |
+| 8 | 카메라로 다른 사람 감지 시 숨김 | 🧪 코드만 (미검증): YOLO 로 2명 이상 보이면 숨김 — 아래 [카메라](#카메라-2명-이상이면-숨김) |
 | 9 | 스위치로 표시 켜고 끄기 | ✅ GPIO12 ↔ GND (닫힘 = 숨김) |
 
 숨김 중(스위치·카메라)에도 미확인 수집·요약은 계속되고, 부엉이만 깨어났다 잡니다.
@@ -130,6 +132,32 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
 - **구글 캘린더**: 캘린더 설정 › 내 캘린더 › 통합 › *iCal 형식의 비공개 주소* 복사.
 - **Claude Code 작업 끝**: [`mac/claude-hooks.json`](mac/claude-hooks.json) 의 `hooks` 를 `~/.claude/settings.json` 에 합치기.
 - **Codex CLI**: `~/.codex/config.toml` 에 `notify = ["sh", "/Users/<you>/Desktop/test/owlert/mac/ai_done.sh", "done", "codex"]`.
+
+## 카메라: 2명 이상이면 숨김
+
+카메라 사진에서 사람을 세서(YOLO, 맥 안에서) **2명 이상**이면 스위치를 내린 것처럼 메신저 내용을 숨깁니다.
+그 뒤 **10초** 동안 계속 1명 이하로 보이면 다시 보여 줍니다. 일정·AI 작업 끝 화면은 스위치처럼 그대로 나옵니다.
+사진은 메모리에서만 쓰고 버립니다 (저장·전송 없음, ultralytics 사용 통계도 끔).
+
+1. 설치 (PyTorch 포함 수백 MB): `.venv/bin/pip install -r requirements-camera.txt`
+2. `~/.owlert/config.json` 에 `"camera": "board"` (ESP32-CAM) 또는 `"camera": "mac"` (맥 웹캠)
+   - `board`: 카메라를 넣은 펌웨어를 다시 구워야 함. 보드 hello 에 `cam=1` 이 보이면 됨.
+     사진은 USB 시리얼로 받음 (QVGA, 한 장 ~1초).
+   - `mac`: 처음 켤 때 맥이 터미널의 카메라 권한을 물음 (자동 실행이면 Python.app 에 카메라 권한).
+3. 처음 켤 때 모델 `yolo11n.pt`(약 5MB)를 `~/.owlert/` 에 한 번 받음.
+4. 점검 (bridge 는 끄고): `../.venv/bin/python owlert.py --camera` (또는 `--camera board` / `--camera mac`)
+   사진마다 `사람 N명 (확신도 …)` 이 찍히고, 박스 그린 사진이 `preview/camera.jpg` 에 계속 덮어써짐 → 각도 확인.
+
+| 설정 | 기본 | |
+|---|---|---|
+| `cam_people` | 2 | 이 수 이상이면 숨김 |
+| `cam_clear_secs` | 10 | 사람이 줄고 이만큼 지나면 숨김 풀기 |
+| `cam_every_secs` | 1.0 | 사진 간격 |
+| `cam_conf` | 0.5 | 사람으로 볼 최소 확신도 (어깨만 보이는 사람을 놓치면 낮추기) |
+| `cam_imgsz` | 320 | YOLO 입력 크기 (멀리 있는 사람까지 보려면 480·640) |
+| `cam_rotate` | 0 | 카메라가 돌아가 달렸으면 시계 방향 90/180/270 |
+
+카메라가 30초 넘게 사진을 못 주면 카메라 숨김은 풀리고 로그에 남습니다 (확실히 숨기려면 스위치).
 
 ## 하드웨어
 
@@ -157,8 +185,8 @@ A="/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/ar
 ### 시리얼 프레임 (115200)
 
 `A5 5A | type | len(2, LE) | payload | xor(payload)` —
-`0x10` 얼굴, `0x11` 알림(종류 + ms + 128×16 이름), `0x12` 화면(ms + 1024B), `0x13` 잠, `0x14` 미확인 수, `0x15` ping.
-보드 → 맥: `@owl hello …`, `@owl sw hidden=0/1`, `@owl rx …`.
+`0x10` 얼굴, `0x11` 알림(종류 + ms + 128×16 이름), `0x12` 화면(ms + 1024B), `0x13` 잠, `0x14` 미확인 수, `0x15` ping, `0x16` 카메라 사진 요청.
+보드 → 맥: `@owl hello … cam=1`, `@owl sw hidden=0/1`, `@owl rx …`, `@owl jpg len=N` + JPEG N 바이트.
 
 ## 자동 실행
 
@@ -179,8 +207,9 @@ mac/install.sh off
 | `bridge/summarizer.py` | 간이 요약 / GPT 요약 |
 | `bridge/sources.py` | 맨 앞 앱, 이벤트 파일, 구글 캘린더 |
 | `bridge/render.py` | 한글 화면 그리기 (`--preview` 로 PNG 확인) |
-| `bridge/board.py` | 시리얼 프레임 |
-| `firmware/owlert/owlert.ino` | 부엉이 얼굴, 화면 표시, 스위치 |
+| `bridge/board.py` | 시리얼 프레임, 보드 카메라 사진 받기 |
+| `bridge/camera.py` | 카메라 사진에서 사람 세기 (YOLO) → 숨김 |
+| `firmware/owlert/owlert.ino` | 부엉이 얼굴, 화면 표시, 스위치, 카메라 사진 |
 | `mac/ai_done.sh` | AI 작업 시작/끝 기록 (Claude 훅, Codex notify) |
 
 참고: [nu87-desk-penguin](https://github.com/haeun2525/nu87-desk-penguin) — 알림 센터 db 를 읽고 한글을 맥에서 그려 보내는 방식을 참고했습니다.

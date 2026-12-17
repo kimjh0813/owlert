@@ -84,14 +84,22 @@ def _slack(titl, subt, body, req):
 
 
 class NotificationDB:
+    """알림 센터 db 에서 새 알림 읽기.
+    알림을 지우면 기록이 지워지고 rec_id 가 다시 작은 번호부터 쓰일 수 있어서,
+    번호(rec_id > last)와 받은 시각(delivered_date) 둘 다로 찾고, 본 것은 (rec_id, 시각) 으로 거름."""
     def __init__(self):
         self.c = None
         self.last = 0
+        self.last_date = 0.0
+        self.seen = {}                  # (rec_id, delivered) → 본 시각(cocoa)
 
     def open(self):
         try:
             self.c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=2)
-            self.last = self.c.execute("select coalesce(max(rec_id), 0) from record").fetchone()[0]
+            self.last, self.last_date = self.c.execute(
+                "select coalesce(max(rec_id), 0), coalesce(max(delivered_date), 0) from record").fetchone()
+            self.seen = {(rid, t): t or 0 for rid, t in self.c.execute(       # 켜기 전 알림은 본 것으로
+                "select rec_id, delivered_date from record where delivered_date > ?", (self.last_date - 10,))}
         except sqlite3.Error as e:
             self.c = None
             raise PermissionError_(str(e))
@@ -102,15 +110,22 @@ class NotificationDB:
             self.open()
         rows = self.c.execute(
             "select r.rec_id, a.identifier, r.data, r.delivered_date from record r "
-            "join app a on a.app_id = r.app_id where r.rec_id > ? order by r.rec_id",
-            (self.last,)).fetchall()
+            "join app a on a.app_id = r.app_id where r.rec_id > ? or r.delivered_date > ? order by r.rec_id",
+            (self.last, self.last_date - 5)).fetchall()
         out = []
         for rid, ident, data, delivered in rows:
+            key = (rid, delivered)
+            if key in self.seen:
+                continue
+            self.seen[key] = delivered or 0
             self.last = max(self.last, rid)
+            self.last_date = max(self.last_date, delivered or 0)
             m = parse(ident, data)
             if m:
                 m.ts = delivered + 978307200 if delivered else 0   # Cocoa 기준 시각(2001) → unix
                 out.append(m)
+        if len(self.seen) > 500:
+            self.seen = {k: v for k, v in self.seen.items() if v > self.last_date - 60}
         return out
 
 

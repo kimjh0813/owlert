@@ -7,6 +7,7 @@
   python3 owlert.py --test          가짜 카톡 알림을 보드에 바로 보내 보기 (bridge 가 꺼져 있을 때)
   python3 owlert.py --inject 방 보낸사람 내용   켜져 있는 bridge 에 가짜 메시지 넣기 (--slack 붙이면 슬랙)
   python3 owlert.py --preview       화면 그림을 preview/ 에 PNG 로
+  python3 owlert.py --camera [board|mac]   카메라만 돌려 사진마다 사람 수 찍기 (bridge 는 끄고)
   --dry  (평소 모드·--test 에 붙임)   보드 없이: 보낼 프레임을 로그로, 화면은 preview/dry/ 에 PNG 로
 """
 import json
@@ -18,6 +19,7 @@ import time
 
 import serial
 
+import camera
 import config
 import kakao_fast
 import notifications
@@ -141,11 +143,13 @@ class Owlert:
         self.was_hidden = False
         self.cur_app = None             # 지금 화면에 띄운 것의 앱 (None = AI·일정)
         self.cycle_next = 0             # 다음 요약 슬라이드 시각
+        self.cam = None                 # camera.CameraWatch (켰을 때)
         board.on_switch(lambda h: None)
 
-    # ─── 숨김 여부: 보드 스위치, 또는 ~/.owlert/hide 파일 (나중에 카메라가 씀) ───
+    # ─── 숨김 여부: 보드 스위치, 카메라(사람 2명 이상), 또는 ~/.owlert/hide 파일 ───
     def hidden(self):
-        return self.b.hidden or os.path.exists(os.path.join(config.HOME, "hide")) or not self.cfg["show_content"]
+        return (self.b.hidden or (self.cam is not None and self.cam.crowded)
+                or os.path.exists(os.path.join(config.HOME, "hide")) or not self.cfg["show_content"])
 
     def is_ad(self, m):
         text = f"{m.room}\n{m.sender}\n{m.body}"
@@ -335,8 +339,12 @@ def run(dry=False):
     last_gpt = 0
     rooms = KakaoRooms(o.store)
     db_warned = False
+    if cfg["camera"]:
+        cam = camera.CameraWatch(cfg, b, log)
+        if cam.start():                  # 모델은 백그라운드에서 불러옴 (몇 초)
+            o.cam = cam
     log("알림 기다리는 중 — 카톡 · 메일 · 슬랙" + (" · 캘린더" if cfg["gcal_ics"] else "") +
-        f" · 요약={cfg['summary']}")
+        f" · 요약={cfg['summary']}" + (f" · 카메라={cfg['camera']}" if o.cam else ""))
     while True:
         try:
             now = time.time()
@@ -414,6 +422,7 @@ def run(dry=False):
 # ─────────── 점검 / 테스트 도구 ───────────
 def check():
     ok = True
+    cfg = config.load()
     print("python:", os.path.realpath(sys.executable))
     try:
         notifications.NotificationDB().open()
@@ -431,7 +440,17 @@ def check():
         b.connect(wait=False)
         time.sleep(1.5)
         print("  보드:", b.info[5:] if b.info else "(대답 없음 — firmware/owlert 를 구웠나요?)")
+        if cfg["camera"] == "board" and b.info and b.cam is not True:
+            ok = False
+            print("✘ \"camera\": \"board\" 인데 보드 hello 에 cam=1 이 없음 → 카메라 넣은 펌웨어를 굽기")
     print("✔ 글꼴:", render.FONT_FILE)
+    if cfg["camera"]:
+        try:
+            import ultralytics
+            print(f"✔ 카메라: {cfg['camera']} · ultralytics {ultralytics.__version__}")
+        except ImportError:
+            ok = False
+            print(f"✘ 카메라를 켰는데 ultralytics 가 없음 → .venv/bin/pip install -r ../requirements-camera.txt")
     return ok
 
 
@@ -455,6 +474,25 @@ def test(dry=False):
     b.sleep()
     time.sleep(0.5)
     log(f"끝 — 보낸 프레임 {b.tx_count}개 중 보드가 받았다고 답한 것 {b.rx_count}개")
+
+
+def camera_test(src=None):
+    """카메라만 돌려 보기: 사진마다 사람 수를 로그로, 박스 그린 사진은 preview/camera.jpg 에 덮어씀"""
+    config.ensure_home()
+    cfg = config.load()
+    cfg["camera"] = src or cfg["camera"] or "mac"
+    b = None
+    if cfg["camera"] == "board":
+        b = Board(cfg["serial_port"], log=log)
+        if not b.connect(wait=False):
+            log("보드를 못 엶 — USB 를 확인하고, 켜져 있는 bridge 는 끄세요 (포트를 같이 못 씀)")
+            return
+        time.sleep(2)                    # hello 기다림
+        log("보드:", b.info[5:] if b.info else "(대답 없음)")
+    os.makedirs(PREVIEW, exist_ok=True)
+    out = os.path.normpath(os.path.join(PREVIEW, "camera.jpg"))
+    log(f"사진마다 사람 수를 찍음. 박스 그린 사진은 {out} 에 계속 덮어씀 (Ctrl+C 로 끔)")
+    camera.CameraWatch(cfg, b, log, debug_out=out).run()
 
 
 def inject(args, app="kakao"):
@@ -505,6 +543,8 @@ if __name__ == "__main__":
             inject(a[1:], "slack" if slack else "kakao")
         elif a[0] == "--preview":
             preview()
+        elif a[0] == "--camera":
+            camera_test(a[1] if len(a) > 1 else None)
         else:
             print(__doc__)
     except KeyboardInterrupt:

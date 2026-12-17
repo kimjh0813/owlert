@@ -19,13 +19,20 @@
  *     0x13 SLEEP  []                     지금 보이는 것 지우고 잠
  *     0x14 BADGE  [count]                잘 때 구석에 안 읽은 수
  *     0x15 PING   []                     hello 다시 보내기
+ *     0x16 SNAP   []                     카메라 사진 한 장 (맥이 YOLO 로 사람 수를 셈)
  *   보드 → 맥: 한 줄 텍스트 "@owl ..."
- *     @owl hello oled=1 sda=15 scl=14 sw=13 hidden=0
+ *     @owl hello oled=1 sda=15 scl=14 sw=13 hidden=0 cam=1
  *     @owl sw hidden=1
+ *     @owl jpg len=N  ← 이 줄 바로 뒤에 JPEG N 바이트 (카메라 없으면 len=0)
+ *
+ * ── 카메라 (AI-Thinker ESP32-CAM 기본 핀) ──────────────
+ *   QVGA 320x240 JPEG. 115200 에서 한 장 ~0.5–1초. 사진은 보드에 남기지 않음.
+ *   OLED 는 Wire(I2C 0번), 카메라 SCCB 는 I2C 1번(GPIO26/27)이라 겹치지 않음.
  */
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
+#include "esp_camera.h"
 
 // ─────────── 핀 (−1 = 자동) ───────────
 static int OLED_SDA = -1, OLED_SCL = -1;
@@ -37,6 +44,7 @@ static const int W = 128, H = 64;
 Adafruit_SSD1306 display(W, H, &Wire, -1);
 bool oledOk = false;
 uint8_t oledAddr = 0;
+bool camOk = false;
 
 // ─────────── 상태 ───────────
 enum Mode { M_SLEEP, M_AWAKE, M_HAPPY, M_ALERT, M_PAGE };
@@ -75,6 +83,39 @@ bool findOled() {
     Wire.end();
   }
   return false;
+}
+
+// ─────────── 카메라 ───────────
+bool initCamera() {
+  camera_config_t c = {};
+  c.ledc_channel = LEDC_CHANNEL_0;
+  c.ledc_timer = LEDC_TIMER_0;
+  c.pin_d0 = 5;  c.pin_d1 = 18; c.pin_d2 = 19; c.pin_d3 = 21;
+  c.pin_d4 = 36; c.pin_d5 = 39; c.pin_d6 = 34; c.pin_d7 = 35;
+  c.pin_xclk = 0; c.pin_pclk = 22; c.pin_vsync = 25; c.pin_href = 23;
+  c.pin_sscb_sda = 26; c.pin_sscb_scl = 27;
+  c.pin_pwdn = 32; c.pin_reset = -1;
+  c.xclk_freq_hz = 20000000;
+  c.pixel_format = PIXFORMAT_JPEG;
+  c.frame_size = FRAMESIZE_QVGA;          // 320x240: 책상 앞 사람 세기엔 충분
+  c.jpeg_quality = 14;                    // 클수록 작고 거칢 (10~20)
+  c.sccb_i2c_port = 1;                    // OLED(Wire)가 0번을 씀
+  if (psramFound()) {
+    c.fb_count = 2; c.fb_location = CAMERA_FB_IN_PSRAM; c.grab_mode = CAMERA_GRAB_LATEST;   // 늘 최신 화면
+  } else {
+    c.fb_count = 1; c.fb_location = CAMERA_FB_IN_DRAM; c.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+  }
+  return esp_camera_init(&c) == ESP_OK;
+}
+
+// 사진 한 장: 머리 줄 + JPEG. TX 버퍼(16KB)에 넣고 바로 돌아오므로 부엉이 움직임이 안 멈춤.
+// 뒤에 찍는 "@owl ..." 줄은 같은 버퍼에서 사진 다음 차례로 나가서 섞이지 않음.
+void sendSnap() {
+  camera_fb_t *fb = camOk ? esp_camera_fb_get() : nullptr;
+  if (!fb) { Serial.println("@owl jpg len=0"); return; }
+  Serial.printf("@owl jpg len=%u\n", (unsigned)fb->len);
+  Serial.write(fb->buf, fb->len);
+  esp_camera_fb_return(fb);
 }
 
 // ─────────── 그리기 도우미 ───────────
@@ -200,8 +241,8 @@ uint8_t rxBuf[1100];
 uint32_t rxLastByte = 0;
 
 void sendHello() {
-  Serial.printf("@owl hello oled=%d sda=%d scl=%d addr=0x%02X sw=%d hidden=%d\n",
-                oledOk, OLED_SDA, OLED_SCL, oledAddr, SW_PIN, hidden);
+  Serial.printf("@owl hello oled=%d sda=%d scl=%d addr=0x%02X sw=%d hidden=%d cam=%d\n",
+                oledOk, OLED_SDA, OLED_SCL, oledAddr, SW_PIN, hidden, camOk);
 }
 
 void handleFrame() {
@@ -234,6 +275,7 @@ void handleFrame() {
     case 0x13: setMode(M_SLEEP, 0); break;
     case 0x14: if (rxLen >= 1) badge = p[0]; break;
     case 0x15: sendHello(); break;
+    case 0x16: sendSnap(); break;
   }
 }
 
@@ -283,6 +325,7 @@ void pollSwitch() {
 // ─────────── setup / loop ───────────
 void setup() {
   Serial.setRxBufferSize(4096);   // 1KB 화면이 한 번에 와도 넘치지 않게
+  Serial.setTxBufferSize(16384);  // 카메라 사진(JPEG ~5–12KB)을 기다리지 않고 한 번에 넣기
   Serial.begin(115200);
   delay(50);
   randomSeed(esp_random());
@@ -292,6 +335,7 @@ void setup() {
     oledOk = display.begin(SSD1306_SWITCHCAPVCC, oledAddr, true, false);   // Wire.begin 은 이미 함
     if (oledOk) { display.clearDisplay(); display.display(); }
   }
+  camOk = initCamera();
   if (SW_PIN < 0) {
     for (int c : SW_CANDIDATES) if (c != OLED_SDA && c != OLED_SCL) { SW_PIN = c; break; }
   }
