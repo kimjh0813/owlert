@@ -1,5 +1,6 @@
 """ESP32-CAM 과 USB 시리얼로 이야기하기 (firmware/owlert/owlert.ino 의 프레임 형식)."""
 import glob
+import os
 import struct
 import threading
 import time
@@ -10,7 +11,7 @@ import render
 
 FACE, ALERT, PAGE, SLEEP, BADGE, PING = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15
 FACE_SLEEP, FACE_AWAKE, FACE_HAPPY = 0, 1, 2
-KIND = {"kakao": b"k", "mail": b"m", "calendar": b"c", "ai": b"a"}
+KIND = {"kakao": b"k", "mail": b"m", "slack": b"s", "calendar": b"c", "ai": b"a"}
 
 
 def find_port():
@@ -139,3 +140,62 @@ class Board:
 
     def page(self, img, secs=6):
         self._send(PAGE, struct.pack("<H", int(min(secs, 65) * 1000)) + render.to_bytes(img))
+
+
+class DryBoard(Board):
+    """보드 없이 돌려 보기 (--dry): 보내려던 프레임을 로그로 찍고, 화면은 PNG 로 저장.
+    스위치 숨김은 ~/.owlert/hide 파일을 만들었다 지우는 걸로 흉내."""
+    FACES = {FACE_SLEEP: "잠", FACE_AWAKE: "깸", FACE_HAPPY: "좋아함"}
+
+    def __init__(self, port=None, log=print, out_dir=None):
+        super().__init__(port, log)
+        self.out_dir = out_dir
+        self.n = 0
+
+    def connect(self, wait=True):
+        self.s = "dry"
+        self.info = "@owl hello dry=1"
+        if self.out_dir:
+            os.makedirs(self.out_dir, exist_ok=True)
+            for f in glob.glob(os.path.join(self.out_dir, "*.png")):   # 지난번 것 지움
+                os.remove(f)
+            self.log(f"[dry] 가짜 보드 — 화면은 {self.out_dir} 에 PNG 로 저장")
+        else:
+            self.log("[dry] 가짜 보드")
+        return True
+
+    def _save(self, img, tag):
+        self.n += 1
+        if not self.out_dir:
+            return ""
+        p = os.path.join(self.out_dir, f"{self.n:04d}_{tag}.png")
+        render.save_preview(img, p)
+        return f" → {os.path.relpath(p)}"
+
+    def _send(self, typ, payload=b""):
+        self.tx_count += 1
+        self.rx_count += 1
+
+    def ping(self):
+        pass
+
+    def sleep(self):
+        self._send(SLEEP)
+        self.log("[dry] SLEEP 잠")
+
+    def face(self, mode, ms=3000):
+        self._send(FACE)
+        self.log(f"[dry] FACE {self.FACES.get(mode, mode)} {ms / 1000:g}초")
+
+    def badge(self, n):
+        self._send(BADGE)
+        self.log(f"[dry] BADGE 미확인 {n}")
+
+    def alert(self, kind, name=None, secs=3.5):
+        self._send(ALERT)
+        where = self._save(render.name_strip(name), "alert") if name else ""
+        self.log(f"[dry] ALERT {kind} {name or ''!r} {secs:g}초{where}")
+
+    def page(self, img, secs=6):
+        self._send(PAGE)
+        self.log(f"[dry] PAGE {min(secs, 65):g}초{self._save(img, 'page')}")

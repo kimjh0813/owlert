@@ -75,6 +75,25 @@ class Store:
                     self.version += 1
                     return
 
+    def move(self, app, src, dst, bodies):
+        """src 방의 메시지 중 내용이 bodies 에 있는 것을 dst 방으로 옮김 (단톡 메시지가 보낸 사람 이름 방으로 잘못 들어갔을 때)"""
+        with self.lock:
+            s = self.rooms.get((app, src))
+            if not s:
+                return 0
+            moved = [x for x in s.msgs if x[2] in bodies]
+            if not moved:
+                return 0
+            s.msgs = [x for x in s.msgs if x[2] not in bodies]
+            if not s.msgs:
+                del self.rooms[(app, src)]
+            d = self.rooms.pop((app, dst), None) or Room(app, dst)
+            d.msgs = sorted(d.msgs + moved)[-self.max_msgs:]
+            d.last_ts = max(d.last_ts, s.last_ts)
+            self.rooms[(app, dst)] = d
+            self.version += 1
+            return len(moved)
+
     def apps(self):
         with self.lock:
             return {k[0] for k in self.rooms}

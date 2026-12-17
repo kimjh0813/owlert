@@ -7,11 +7,20 @@ import json
 import os
 import urllib.request
 
+import config
+
 PROMPT = (
-    "너는 데스크톱 알림 비서야. 아래는 한 대화방에서 사용자가 아직 확인하지 않은 메시지들이야. "
-    "무슨 이야기인지 한국어 한 문장(40자 안팎)으로 요약해. '~하고 있어요/~했어요' 같은 부드러운 말투로, "
-    "방 이름을 주어로 써. 예: \"피지컬미디어 팀에서 발표 역할과 회의 시간을 논의하고 있어요.\" "
-    "요약 문장만 답해."
+    "너는 책상 위 작은 OLED 화면(한 줄 12자, 3줄)에 띄울 알림 요약을 쓰는 비서야. "
+    "아래는 한 대화방에서 사용자가 아직 안 읽은 메시지들이야. 방 이름은 화면 위에 따로 나오니 쓰지 마.\n"
+    "규칙:\n"
+    "- 공백 포함 36자 이내, 한 덩어리로.\n"
+    "- 중요한 것만: 사용자에게 온 요청·질문, 정해진 일, 날짜·시간·장소, 마감, 숫자, 문제 발생.\n"
+    "- 인사, 잡담, 감탄, 이모티콘, 맞장구('ㅇㅋ', '좋아요'), 반복 내용은 버려.\n"
+    "- 중요한 게 여럿이면 쉼표로 이어. 누가 했는지가 중요하면 이름을 짧게.\n"
+    "- 군더더기 없는 메모체로 끝내 (예: '~함', '~ 예정', '~ 요청'). 존댓말·설명 금지.\n"
+    "- 정말 별 내용이 없으면 '잡담 위주, 확인 필요 없음'.\n"
+    "예: \"내일 3시 회의 확정, 자료는 박미미 준비\" / \"배포 실패, 김누누가 로그 확인 요청\"\n"
+    "요약만 답해."
 )
 
 
@@ -28,7 +37,7 @@ def gpt(room, cfg):
         raise RuntimeError("OpenAI 키 없음 (config openai_api_key 또는 OPENAI_API_KEY)")
     lines = "\n".join(f"{s}: {b}" for _, s, b in room.msgs[-30:])
     body = {
-        "model": cfg.get("openai_model", "gpt-5-mini"),
+        "model": cfg.get("openai_model", "gpt-6-luna"),
         "messages": [
             {"role": "system", "content": PROMPT},
             {"role": "user", "content": f"방 이름: {room.name}\n메시지:\n{lines}"},
@@ -39,7 +48,7 @@ def gpt(room, cfg):
         data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with urllib.request.urlopen(req, timeout=60, context=config.ssl_context()) as r:
         out = json.load(r)
     return out["choices"][0]["message"]["content"].strip()
 

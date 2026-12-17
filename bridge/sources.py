@@ -11,6 +11,7 @@ import config
 APP_BUNDLES = {
     "kakao": ("com.kakao.kakaotalkmac",),
     "mail": ("com.apple.mail",),
+    "slack": ("com.tinyspeck.slackmacgap",),
 }
 
 
@@ -37,7 +38,7 @@ def chrome_on_gmail():
 
 
 def seen_app(pending_apps):
-    """지금 맨 앞에 있는 앱이 미확인 항목이 있는 앱이면 그 이름 ('kakao' / 'mail')"""
+    """지금 맨 앞에 있는 앱이 미확인 항목이 있는 앱이면 그 이름 ('kakao' / 'mail' / 'slack')"""
     if not pending_apps:
         return None
     b = front_bundle()
@@ -163,7 +164,7 @@ class Calendar:
     def _fetch(self, url):
         import icalendar
         import recurring_ical_events
-        data = urllib.request.urlopen(url, timeout=15).read()
+        data = urllib.request.urlopen(url, timeout=15, context=config.ssl_context()).read()
         cal = icalendar.Calendar.from_ical(data)
         now = datetime.now(timezone.utc)
         evs = []

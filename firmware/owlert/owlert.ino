@@ -105,6 +105,9 @@ const char *const TALK[] = {
 const char *const MAIL[] = {
   "###########", "##.......##", "#.#.....#.#", "#..#...#..#", "#...#.#...#",
   "#....#....#", "#.........#", "###########" };
+const char *const SLACK[] = {
+  "..#..#...", "..#..#...", "#########", "..#..#...", "..#..#...",
+  "#########", "..#..#...", "..#..#...", "..#..#..." };
 const char *const CAL[] = {
   ".#.....#.", "#########", "#########", "#.......#", "#.#.#.#.#",
   "#.......#", "#.#.#.#.#", "#.......#", "#########" };
@@ -115,6 +118,7 @@ const char *const CHECK[] = {
 const char *const *iconFor(char k, int &n) {
   switch (k) {
     case 'm': n = 8; return MAIL;
+    case 's': n = 9; return SLACK;
     case 'c': n = 9; return CAL;
     case 'a': n = 8; return CHECK;
     default:  n = 9; return TALK;

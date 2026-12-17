@@ -78,6 +78,8 @@ ICONS = {
                  "#.......#", "#.#.#.#.#", "#.......#", "#########"],
     "check": ["..........#", ".........##", "........##.", "#......##..", "##....##...",
               ".##..##....", "..####.....", "...##......"],
+    "slack": ["..#..#...", "..#..#...", "#########", "..#..#...", "..#..#...",
+              "#########", "..#..#...", "..#..#...", "..#..#..."],
     "summary": ["#########", "#.......#", "#.#####.#", "#.......#", "#.####..#",
                 "#.......#", "#.###...#", "#.......#", "#########"],
 }
@@ -114,14 +116,14 @@ def message_pages(app, room, sender, body, max_pages=2):
     """메시지 내용: 맨 위 = 아이콘 + 방(또는 발신자), 아래 3줄 = (보낸 사람:) 내용"""
     room, sender, body = clean(room), clean(sender), clean(body)
     text = body or "(내용 없음)"
-    if app == "kakao" and sender and sender != room:
+    if app in ("kakao", "slack") and sender and sender != room:
         text = f"{sender}: {text}"
     lines = wrap(text, BODY, W - 2, 3 * max_pages)
     pages = []
     for p in range(0, len(lines), 3):
         img = Image.new("1", (W, H))
         d = ImageDraw.Draw(img)
-        _header(d, "mail" if app == "mail" else "kakao", room)
+        _header(d, app if app in ("mail", "slack") else "kakao", room)
         for i, ln in enumerate(lines[p:p + 3]):
             d.text((1, 18 + i * 15), ln, font=BODY, fill=1)
         if p + 3 < len(lines):
@@ -136,7 +138,7 @@ def card(app, room, text, count=0, index=None, total=None, is_summary=False):
     img = Image.new("1", (W, H))
     d = ImageDraw.Draw(img)
     right = f"{index}/{total}" if total and total > 1 else ""
-    _header(d, "mail" if app == "mail" else ("summary" if is_summary else "kakao"), room, right)
+    _header(d, app if app in ("mail", "slack") else ("summary" if is_summary else "kakao"), room, right)
     lines = wrap(text, BODY, W - 2, 3)
     for i, ln in enumerate(lines):
         d.text((1, 18 + i * 15), ln, font=BODY, fill=1)

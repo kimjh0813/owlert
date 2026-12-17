@@ -16,7 +16,7 @@ ESP32-CAM + SSD1306 OLED(128×64), 맥에서 돌아가는 Python bridge.
 ### 0. 준비 (한 번)
 
 ```bash
-cd ~/Desktop/study/owlert
+cd ~/Desktop/test/owlert
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
@@ -62,6 +62,25 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
 ../.venv/bin/python owlert.py --inject "피지컬미디어 팀" "김누누" "내일 회의 3시 어때요?"
 ```
 
+### 보드 없이 돌려 보기 (`--dry`)
+
+평소 모드나 `--test` 뒤에 `--dry` 를 붙이면 USB 보드 없이 돌아갑니다.
+보드로 보낼 프레임(ALERT / PAGE / SLEEP / BADGE / FACE)은 로그로 찍히고, 화면은 `preview/dry/` 에 PNG 로 남습니다 (켤 때마다 새로).
+
+```bash
+../.venv/bin/python owlert.py --dry
+# 다른 터미널에서
+../.venv/bin/python owlert.py --inject "피지컬미디어 팀" "김누누" "내일 회의 3시 어때요?"
+```
+
+스위치 숨김은 `touch ~/.owlert/hide` / `rm ~/.owlert/hide` 로 흉내 낼 수 있습니다.
+슬랙 메시지는 `--inject --slack "#general" "김누누" "배포 끝났어요"` 처럼 넣습니다.
+
+### 슬랙
+
+슬랙도 맥 알림 기록에서 읽습니다 (API 토큰 필요 없음). 시스템 설정 › 알림 › Slack 알림 허용, 슬랙 앱 환경설정 › 알림 에서 받을 알림(DM·멘션·전체)을 고르세요.
+채널/보낸 사람이 뒤바뀌어 보이면 `../.venv/bin/python owlert.py --dump slack` 결과로 칸을 맞춥니다.
+
 ### 카톡 빠르게 받기 (배너 없이)
 
 맥 알림 기록은 맥이 약 5초씩 모았다가 저장해서, 그것만 읽으면 5초 늦습니다. 그래서 두 길을 같이 씁니다.
@@ -79,12 +98,12 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
 | # | 기능 | 상태 |
 |---|---|---|
 | 1 | 평소 잠, 알림 오면 깸 | ✅ |
-| 2 | 카톡(방/보낸 사람 + 내용), 메일(발신자 + 제목) | ✅ 카톡 1차 테스트 대상 · Apple Mail/크롬 지메일 알림도 읽음 (미검증) |
+| 2 | 카톡(방/보낸 사람 + 내용), 메일(발신자 + 제목), 슬랙(채널/보낸 사람 + 내용) | ✅ 카톡 검증 · Apple Mail/크롬 지메일 알림도 읽음 (미검증) · 슬랙은 알림 기록에서 읽음 (칸 배치 확인 필요: `--dump slack`) |
 | 3 | 구글 캘린더 30분·10분 전 | ✅ 비공개 iCal 주소 설정 시 (아래) |
 | 4 | AI 작업 끝 | ✅ Claude Code 훅 · Codex CLI notify (ChatGPT 앱은 알림 훅이 없어 제외) |
 | 5 | 방별 미확인 모음 · 5분 조용하면 요약 · 광고 제외 | ✅ 기본은 API 없는 간이 요약, `"summary": "gpt"` 로 GPT |
 | 6 | 요약 화면 자동 전환 | ✅ 8초 간격, 끝나면 처음부터 |
-| 7 | 앱 열면 그 앱 미확인 전부 지움 | ✅ Mail / 크롬 지메일 탭 · 카톡은 빠른 경로가 켜지면 읽은 방만 지움 |
+| 7 | 앱 열면 그 앱 미확인 전부 지움 | ✅ Mail / 크롬 지메일 탭 / Slack · 카톡은 빠른 경로가 켜지면 읽은 방만 지움 |
 | 8 | 카메라로 다른 사람 감지 시 숨김 | ⏳ 자리만: `~/.owlert/hide` 파일이 있으면 숨김 (나중에 YOLO 스크립트가 만들고 지움) |
 | 9 | 스위치로 표시 켜고 끄기 | ✅ GPIO12 ↔ GND (닫힘 = 숨김) |
 
@@ -97,17 +116,20 @@ bridge 를 켠 채로 가짜 메시지를 넣어 볼 수도 있습니다:
   "gcal_ics": "https://calendar.google.com/calendar/ical/.../basic.ics",
   "summary": "gpt",
   "openai_api_key": "sk-...",
-  "openai_model": "gpt-5-mini",
+  "openai_model": "gpt-6-luna",
   "quiet_secs": 300,
   "rotate_secs": 8,
+  "summary_every_secs": 180,
+  "summary_show_secs": 20,
   "ai_done_min_secs": 0,
   "show_content": true
 }
 ```
 
+- **요약 슬라이드**: 안 읽은 방이 `quiet_secs`(5분) 조용하면 AI 요약을 한 번 띄우고, 그 뒤 부엉이(잠) 상태에서 `summary_every_secs`(3분)마다 요약 1 → 요약 2 → … → 부엉이 순서로 한 장에 `summary_show_secs`(20초)씩 다시 보여 줌. 방을 읽으면 빠지고, 새 메시지가 오면 슬라이드를 끊고 새 메시지부터.
 - **구글 캘린더**: 캘린더 설정 › 내 캘린더 › 통합 › *iCal 형식의 비공개 주소* 복사.
 - **Claude Code 작업 끝**: [`mac/claude-hooks.json`](mac/claude-hooks.json) 의 `hooks` 를 `~/.claude/settings.json` 에 합치기.
-- **Codex CLI**: `~/.codex/config.toml` 에 `notify = ["sh", "/Users/<you>/Desktop/study/owlert/mac/ai_done.sh", "done", "codex"]`.
+- **Codex CLI**: `~/.codex/config.toml` 에 `notify = ["sh", "/Users/<you>/Desktop/test/owlert/mac/ai_done.sh", "done", "codex"]`.
 
 ## 하드웨어
 

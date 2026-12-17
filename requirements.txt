@@ -4,3 +4,4 @@ fonttools
 icalendar
 recurring-ical-events
 pyobjc-framework-ApplicationServices
+certifi

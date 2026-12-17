@@ -7,6 +7,7 @@ macOS 15 이후 위치: ~/Library/Group Containers/group.com.apple.usernoted/db2
 """
 import os
 import plistlib
+import re
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -15,15 +16,16 @@ DB = os.path.expanduser("~/Library/Group Containers/group.com.apple.usernoted/db
 KAKAO = "com.kakao.kakaotalkmac"
 MAIL = "com.apple.mail"
 CHROME = "com.google.chrome.framework.alertnotificationservice"
+SLACK = "com.tinyspeck.slackmacgap"
 GPT = {"com.openai.codex", "com.openai.chat"}   # ChatGPT / Codex 앱: 답이 끝나면 titl=대화 제목, body=답
 
 
 @dataclass
 class Message:
-    app: str          # "kakao" | "mail"
-    room: str         # 카톡: 대화방(1:1이면 상대 이름) / 메일: 발신자
-    sender: str       # 카톡: 보낸 사람 / 메일: 발신자
-    body: str         # 카톡: 메시지 / 메일: 제목
+    app: str          # "kakao" | "mail" | "slack"
+    room: str         # 카톡: 대화방(1:1이면 상대 이름) / 메일: 발신자 / 슬랙: 채널(DM 이면 상대)
+    sender: str       # 카톡·슬랙: 보낸 사람 / 메일: 발신자
+    body: str         # 카톡·슬랙: 메시지 / 메일: 제목
     ts: float = 0.0
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -51,12 +53,34 @@ def parse(ident, data):
         # Apple Mail: titl=보낸 사람, subt=제목, body=미리보기
         subject = subt or (body.splitlines()[0] if body else "")
         return Message("mail", titl, titl, subject, raw=req)
+    if ident == SLACK:
+        return _slack(titl, subt, body, req)
     if ident in GPT:
         return Message("gpt", titl or "GPT", "", body, raw=req)
     if ident == CHROME and "mail.google.com" in subt:
         # 크롬 지메일: titl=보낸 사람, subt=mail.google.com, body=제목(+미리보기)
         return Message("mail", titl, titl, body.splitlines()[0] if body else "", raw=req)
     return None
+
+
+_SLACK_PREFIX = re.compile(r"^(new message (from|in)|새 메시지:?)\s*", re.I)
+_SLACK_WHO = re.compile(r"^(\w[^:\n]{0,39}?)(?<!\s):\s+(.+)", re.S)   # "이름: 내용" (콜론 앞 띄어쓰기 없음)
+
+
+def _slack(titl, subt, body, req):
+    """슬랙 알림 → Message. 지금 슬랙(맥 앱)은
+      titl=워크스페이스, subt=채널(또는 DM 상대), body="보낸 사람: 내용" (봇·혼자 쓰는 글은 내용만)
+    옛 버전 모양(titl=#채널 / "New message from X")도 받음.
+    """
+    body = body.replace("\u200b", "")
+    if subt:
+        room, sender = subt.strip(), ""
+    else:
+        room, sender = _SLACK_PREFIX.sub("", titl).strip() or "Slack", ""
+    m = _SLACK_WHO.match(body)
+    if m:
+        sender, body = m.group(1).strip(), m.group(2).strip()
+    return Message("slack", room, sender or room, body, raw=req)
 
 
 class NotificationDB:

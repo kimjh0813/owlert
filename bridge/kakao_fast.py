@@ -19,6 +19,7 @@ KAKAO_BUNDLE = "com.kakao.KakaoTalkMac"
 POLL = 0.3                      # 채팅 목록 읽는 간격
 ROWS = 12                       # 위에서부터 이만큼만 읽음 (새 메시지 온 방은 맨 위로 올라옴)
 SKIP_ROOMS = {"조용한 채팅방"}   # 알림 끈 방들을 모아 둔 폴더 행
+UNREAD_RE = re.compile(r"^(?:안읽음\s*)?(\d+)\+?$")   # 안읽음 배지: '5', '999+', '안읽음 3'
 
 try:
     import ApplicationServices as AS
@@ -106,11 +107,15 @@ class KakaoFast:
                     name = _attr(el, "AXValue")
                 elif ident == "_NS:69":
                     when = _attr(el, "AXValue")
-                elif ident == "Count Label":
+                elif ident == "Count Label":                 # 단톡 인원 수 (안읽음 아님)
                     group = True
-                elif ident == "_NS:138":                     # '안읽음 3'
+                elif ident == "_NS:138":                     # 예전 카톡: '안읽음 3'
                     m = re.search(r"\d+", str(_attr(el, "AXValue") or ""))
                     unread = int(m.group()) if m else 1
+                elif not ident and _attr(el, "AXRole") == "AXStaticText":
+                    m = UNREAD_RE.match(str(_attr(el, "AXValue") or "").strip())   # 지금 카톡: 이름 없는 '5' / '999+'
+                    if m:
+                        unread = int(m.group(1))
                 elif _attr(el, "AXRole") == "AXScrollArea":
                     for ta in _attr(el, "AXChildren") or []:
                         if _attr(ta, "AXRole") == "AXTextArea":
@@ -171,12 +176,24 @@ class KakaoFast:
 
     # ─── db 로 온 알림이 이미 빠른 경로로 보여 준 것인지 ───
     def seen(self, m):
+        """빠른 경로로 이미 보여 준 메시지면 그 방 이름, 아니면 None.
+        지금 카톡은 단톡 알림에 방 이름 없이 보낸 사람만 넣어서(titl=보낸 사람), 방이 달라도 내용이 같으면 같은 메시지로 봄
+        (방 이름까지 맞는 것을 먼저 고름)"""
         body = _norm(m.body)
+        if not body:
+            return None
         with self.lock:
+            pick = None
             for i, (t, room, text) in enumerate(self.recent):
-                if room not in (m.room, m.sender):
+                if not text or not (body == text or body.startswith(text) or text.startswith(body)):
                     continue
-                if text and (body == text or body.startswith(text) or text.startswith(body)):
-                    del self.recent[i]
-                    return True
-        return False
+                if room in (m.room, m.sender):
+                    pick = i
+                    break
+                if pick is None:
+                    pick = i
+            if pick is None:
+                return None
+            room = self.recent[pick][1]
+            del self.recent[pick]
+            return room
