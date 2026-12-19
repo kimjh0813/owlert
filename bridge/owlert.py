@@ -32,6 +32,7 @@ from store import Room, Store
 POLL_DB = 0.3           # 알림 db 확인 간격 (쿼리가 가벼워서 자주 봐도 됨)
 POLL_FRONT = 1.5
 MESSENGERS = {"kakao", "mail", "slack"}   # 스위치를 끄면 아예 안 보이는 앱들 (모으기·요약은 계속)
+READ_GRACE_S = 2          # 받은 지 이만큼 지난 카톡만 '이미 읽음' 인지 목록과 맞춰 봄
 SAME_ROOM_S = 60          # 같은 방이 이 안에 또 오면 놀란 얼굴 없이 내용만
 APP_NAME = {"kakao": "카톡", "mail": "메일", "slack": "슬랙"}
 
@@ -108,6 +109,10 @@ class KakaoRooms:
                 m.sender, m.room = m.room, room
         else:
             self.pending.setdefault(chat, []).append((time.time(), m.room, m.body))
+
+    def unsure(self):
+        """진짜 방을 아직 몰라 알림 제목(보낸 사람일 수 있음) 이름으로 들어간 방들"""
+        return {t for items in self.pending.values() for _, t, _ in items}
 
     def match_snapshot(self, snapshot):
         """카톡 창 채팅 목록 {방: (시각, 마지막 메시지, 안읽음)} 과 기억해 둔 메시지를 맞춰 봄 → 옮긴 [(titl, 방, 개수)]"""
@@ -217,8 +222,25 @@ class Owlert:
         if self.store.clear_room(app, room):
             self.queue = [q for q in self.queue if not (q[0] == app and getattr(q[0], "room", None) == room)]
             log(f"[{room}] 읽음 → 부엉이에서도 지움")
+            if self.cur_app == app and getattr(self.cur_app, "room", None) == room:
+                self.busy_until = 0              # 그 방 내용이 떠 있으면 바로 내림
             self.idle_state = None
             self.rot_next = 0
+
+    def sync_kakao(self, visible, unsure=()):
+        """남아 있는 카톡 방을 지금 채팅 목록 {방: 안읽음 수} 과 맞춤: 안읽음이 0 이면 지움.
+        안읽음이 N → 0 으로 바뀌는 순간을 못 봤어도(창이 닫혀 있었거나 오자마자 읽음) 남지 않게.
+        unsure: 단톡인데 보낸 사람 이름으로 들어간 방들 — 같은 이름의 1:1 방과 헷갈리므로 맞추지 않음.
+        → 목록으로 확인할 수 없는 방들 (카톡을 앞에 띄우면 지움)"""
+        now, unknown = time.time(), []
+        for r in self.store.snapshot():
+            if r.app != "kakao":
+                continue
+            if r.name in unsure or r.name not in visible:
+                unknown.append(r.name)
+            elif visible[r.name] == 0 and now - r.last_ts >= READ_GRACE_S:
+                self.on_read_room("kakao", r.name)
+        return unknown
 
     def on_seen(self, app):
         n = self.store.clear_app(app)
@@ -403,11 +425,17 @@ def run(dry=False):
                     o.on_calendar(before, start, title)
             if now >= next_front:
                 next_front = now + POLL_FRONT
+                visible, unknown = fast.visible, []
+                if visible is not None:              # 카톡 창이 읽히면 방마다 '안읽음' 으로 지움 (앱이 앞에 있다고 다 지우지 않음)
+                    unknown = o.sync_kakao(visible, rooms.unsure())
                 pending = o.store.apps()
-                if fast.snapshot is not None:
-                    pending.discard("kakao")         # 카톡 창이 읽히면 방마다 '안읽음' 으로 지움 (앱이 앞에 있다고 다 지우지 않음)
+                if visible is not None and not unknown:
+                    pending.discard("kakao")
                 app = sources.seen_app(pending)
-                if app:
+                if app == "kakao" and visible is not None:
+                    for name in unknown:             # 목록에서 확인 안 되는 방만
+                        o.on_read_room("kakao", name)
+                elif app:
                     o.on_seen(app)
             o.summarize_due()
             o.tick_display()

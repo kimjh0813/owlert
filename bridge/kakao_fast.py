@@ -59,6 +59,7 @@ class KakaoFast:
         self.recent = []                     # [(시각, 방, 내용 norm)] — db 중복 걸러내기용
         self.lock = threading.Lock()
         self.snapshot = None                 # {방: (시각 글자, 마지막 메시지, 안읽음 수)}
+        self.visible = None                  # {방: 안읽음 수} 방금 목록에 실제로 보인 방만 (못 읽으면 None)
         self.ok = False
 
     # ─── 시작 ───
@@ -145,8 +146,10 @@ class KakaoFast:
                 self.log("[fast] 카톡 창을 못 읽음 (창을 닫았나요?) — 알림 기록만 사용 (약 5초)")
             elif first:
                 self.log("[fast] 카톡 메인 창을 못 찾음 — 카톡을 켜 두면 자동으로 빠른 경로 켜짐")
-            self.snapshot = None
+            self.snapshot = self.visible = None
             return
+        names = [r[0] for r in rows]             # 이름이 같은 방이 둘이면 어느 쪽인지 몰라서 뺌
+        visible = {r[0]: r[4] for r in rows if names.count(r[0]) == 1}
         if self.snapshot is None:
             if not self.ok:
                 self.ok = True
@@ -154,6 +157,7 @@ class KakaoFast:
             else:
                 self.log("[fast] 카톡 창 다시 읽힘")
             self.snapshot = {n: (w, l, u) for n, _, w, l, u in rows}
+            self.visible = visible
             return
         for name, group, when, last, unread in rows:
             prev = self.snapshot.get(name)
@@ -164,6 +168,7 @@ class KakaoFast:
             elif unread == 0 and pu > 0:
                 self.read_out.put(name)          # 그 방을 읽음
             self.snapshot[name] = (when, last, unread)
+        self.visible = visible                   # 새 메시지를 out 에 넣은 뒤에 바꿈
 
     def _emit(self, room, group, last):
         from notifications import Message

@@ -39,6 +39,7 @@ class CameraWatch:
     # ─── 상태 (사진 한 장마다) ───
     def update(self, n, now=None):
         now = time.time() if now is None else now
+        changed = n != self.count
         self.count = n
         if n >= self.cfg["cam_people"]:
             self.last_crowd = now
@@ -48,6 +49,7 @@ class CameraWatch:
         elif self.crowded and now - self.last_crowd >= self.cfg["cam_clear_secs"]:
             self.crowded = False
             self.log(f"카메라: {self.cfg['cam_clear_secs']:g}초 동안 {n}명 → 숨김 풀림")
+        return changed
 
     def no_frame(self, why, now=None):
         now = time.time() if now is None else now
@@ -147,15 +149,18 @@ class CameraWatch:
                 self.log(f"카메라: 사람 세기 실패 — {e}")
                 time.sleep(max(every, 3))
                 continue
-            self.update(n)
+            changed = self.update(n)
             if self.debug_out:
-                self.show_debug(n, r, t0)
+                self.show_debug(n, r, t0, changed)
+            elif changed:
+                self.log(f"카메라: 사람 {n}명")      # 사람 수가 바뀔 때만
             time.sleep(max(0.05, every - (time.time() - t0)))
 
-    def show_debug(self, n, r, t0):
+    def show_debug(self, n, r, t0, changed=True):
         confs = ", ".join(f"{c:.2f}" for c in r.boxes.conf.tolist())
-        self.log(f"사람 {n}명" + (f" (확신도 {confs})" if n else "") +
-                 f" · {(time.time() - t0) * 1000:.0f}ms" + (" · 숨김 중" if self.crowded else ""))
+        if changed:                                  # 로그는 사람 수가 바뀔 때만, 사진은 매번 덮어씀
+            self.log(f"사람 {n}명" + (f" (확신도 {confs})" if n else "") +
+                     f" · {(time.time() - t0) * 1000:.0f}ms" + (" · 숨김 중" if self.crowded else ""))
         try:
             from PIL import Image
             Image.fromarray(r.plot()[..., ::-1].copy()).save(self.debug_out)   # plot() 은 BGR

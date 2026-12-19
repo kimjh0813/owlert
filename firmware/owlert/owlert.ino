@@ -336,6 +336,10 @@ void setup() {
     if (oledOk) { display.clearDisplay(); display.display(); }
   }
   camOk = initCamera();
+  if (oledOk) {   // 카메라 초기화가 OLED 방향 설정을 흐트러뜨려 화면이 180도 뒤집히는 걸 막음: 정방향 다시 지정
+    display.ssd1306_command(0xA1);   // 세그먼트 좌우
+    display.ssd1306_command(0xC8);   // COM 위아래
+  }
   if (SW_PIN < 0) {
     for (int c : SW_CANDIDATES) if (c != OLED_SDA && c != OLED_SCL) { SW_PIN = c; break; }
   }
