@@ -132,13 +132,29 @@ def message_pages(app, room, sender, body, max_pages=2):
     return pages
 
 
-def card(app, room, text, count=0, index=None, total=None, is_summary=False):
-    """자동 전환용 카드 한 장 — 방 이름 + (n/N) + 요약(또는 마지막 메시지) 3줄"""
+def _summary_header(d, app, room, person, right=""):
+    """요약 카드 제목: 흰 띠에 '홍길동님의 메시지 요약' — 새 메시지 화면과 한눈에 구분. 길면 이름만 줄임"""
+    d.rectangle([0, 0, W - 1, 15], fill=1)
+    rw = width(right, SMALL) + 5 if right else 0
+    room_w, what = W - 4 - rw, "메일 요약" if app == "mail" else "메시지 요약"
+    tails = [f"님의 {what}", f"님 {what}", "님 요약"] if person else [f" {what}", " 요약"]
+    tail = next((t for t in tails if width(room + t, SMALL) <= room_w), tails[-1])
+    title = ellipsize(room, SMALL, room_w - width(tail, SMALL)) + tail
+    d.text((2, 8), title, font=SMALL, fill=0, anchor="lm")
+    if right:
+        d.text((W - 2, 8), right, font=SMALL, fill=0, anchor="rm")
+
+
+def card(app, room, text, count=0, index=None, total=None, is_summary=False, person=False):
+    """자동 전환용 카드 한 장 — 방 이름 + (n/N) + 요약(또는 마지막 메시지) 3줄. person: 1:1 방이면 이름에 '님'"""
     room, text = clean(room), clean(text)
     img = Image.new("1", (W, H))
     d = ImageDraw.Draw(img)
     right = f"{index}/{total}" if total and total > 1 else ""
-    _header(d, app if app in ("mail", "slack") else ("summary" if is_summary else "kakao"), room, right)
+    if is_summary:
+        _summary_header(d, app, room, person, right)
+    else:
+        _header(d, app if app in ("mail", "slack") else "kakao", room, right)
     lines = wrap(text, BODY, W - 2, 3)
     for i, ln in enumerate(lines):
         d.text((1, 18 + i * 15), ln, font=BODY, fill=1)

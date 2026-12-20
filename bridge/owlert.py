@@ -271,7 +271,7 @@ class Owlert:
         for i, r in enumerate(rooms):
             tag = RoomTag(r.app)
             tag.room, tag.cycle = r.name, True
-            img = render.card(r.app, r.name, r.summary, len(r.msgs), i + 1, len(rooms), True)
+            img = render.card(r.app, r.name, r.summary, len(r.msgs), i + 1, len(rooms), True, r.is_person())
             self.queue.append((tag, lambda img=img: self.b.page(img, ss + 1), ss))
         self.cycle_next = time.time() + ss * len(rooms) + self.cfg["summary_every_secs"]
 
@@ -327,7 +327,7 @@ class Owlert:
                 rs = self.cfg["rotate_secs"]
                 if self.rot_i == 0 or len(rooms) == 1:
                     log(f"화면: 자동 전환 카드 {self.rot_i + 1}/{len(rooms)} [{r.name}]")
-                self.b.page(render.card(r.app, r.name, text, len(r.msgs), self.rot_i + 1, len(rooms), is_sum), rs + 3)
+                self.b.page(render.card(r.app, r.name, text, len(r.msgs), self.rot_i + 1, len(rooms), is_sum, r.is_person()), rs + 3)
                 self.rot_i += 1
                 self.rot_next = now + rs
         elif self.idle_state != "sleep":

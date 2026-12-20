@@ -26,6 +26,11 @@ class Room:
             h.update(f"{ts}|{s}|{b}\n".encode())
         return h.hexdigest()
 
+    def is_person(self):
+        """1:1 방인지: 보낸 사람이 전부 방 이름과 같을 때만 (메일은 방 = 보낸 곳이라 제외)"""
+        who = {s for _, s, _ in self.msgs if s}
+        return self.app != "mail" and who == {self.name}
+
 
 class Store:
     def __init__(self, quiet_secs=300, max_msgs=50):
