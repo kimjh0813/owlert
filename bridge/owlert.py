@@ -383,8 +383,7 @@ def run(dry=False):
                             if room:                         # 빠른 경로로 이미 보여 줌
                                 for titl, r, n in rooms.learn(rooms.chat_of(m), room):
                                     log(f"[{titl}] 로 들어간 {n}개 → [{r}] 방으로 옮김")
-                                if m.sender and m.sender != room:   # 단톡: 보낸 사람 채워 넣기
-                                    o.store.fill_sender(m.app, room, m.body, m.sender)
+                                o.store.fill_full(m.app, room, m.body, m.sender)   # 보낸 사람, 잘린 내용 채워 넣기
                                 continue
                             rooms.resolve(m)                 # 단톡이면 방 이름 바로잡기 (titl=보낸 사람)
                         o.on_message(m)

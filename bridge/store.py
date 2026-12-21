@@ -67,16 +67,17 @@ class Store:
             self.version += 1
             return True
 
-    def fill_sender(self, app, room, body, sender):
-        """빠른 경로로 보낸 사람 없이 들어온 메시지에, 나중에 알게 된 보낸 사람을 채움"""
+    def fill_full(self, app, room, body, sender):
+        """빠른 경로로 들어온 메시지를 알림 기록의 온전한 것으로 채움: 단톡은 보낸 사람, 단톡·1:1 모두 '…' 로 잘린 내용"""
         with self.lock:
             r = self.rooms.get((app, room))
             if not r:
                 return
             for i in range(len(r.msgs) - 1, -1, -1):
                 ts, s, b = r.msgs[i]
-                if not s and (b.rstrip("…") and body.startswith(b.rstrip("…"))):
-                    r.msgs[i] = (ts, sender, body)
+                head = b.rstrip("…")
+                if (not s or (s == sender and b != head)) and head and body.startswith(head):
+                    r.msgs[i] = (ts, sender or s, body)
                     self.version += 1
                     return
 
