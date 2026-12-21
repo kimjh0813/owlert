@@ -353,7 +353,7 @@ def run(dry=False):
     o = Owlert(b, cfg)
     db = notifications.NotificationDB()
     events = sources.EventTail()
-    cal = sources.Calendar()
+    cal = sources.Calendar(log=log)
     fast = kakao_fast.KakaoFast(log=log)
     fast.start()
     codex = sources.CodexTail()
@@ -420,7 +420,7 @@ def run(dry=False):
                     last_gpt = time.time()
                     o.on_event({"kind": "ai_done", "source": "gpt", "secs": secs})   # Claude 와 같은 모양: "N초 걸렸어요"
             if now >= next_cal:
-                next_cal = now + 20
+                next_cal = now + 1
                 for before, start, title in cal.poll(cfg):
                     o.on_calendar(before, start, title)
             if now >= next_front:

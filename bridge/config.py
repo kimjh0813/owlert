@@ -22,7 +22,8 @@ DEFAULTS = {
     "openai_api_key": "",         # 비우면 환경변수 OPENAI_API_KEY
     "openai_model": "gpt-6-luna",
     "gcal_ics": "",               # 구글 캘린더 '비공개 주소(iCal 형식)'
-    "calendar_before_mins": [30, 10],
+    "calendar_before_mins": [30, 10],   # 이 시각을 지나서 등록된 일정은 바로 한 번 알림
+    "calendar_every_secs": 30,    # 캘린더 가져오는 간격
     "ai_done_min_secs": 0,        # 이보다 짧게 걸린 AI 작업은 알리지 않음 (0 = 매번)
     "ad_patterns": [r"[\(\[]\s*광고\s*[\)\]]"],
     # 카메라: 사람이 cam_people 명 이상 보이면 메신저 내용 숨김 (bridge/camera.py)

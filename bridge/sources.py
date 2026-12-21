@@ -1,7 +1,9 @@
 """알림 센터 말고 다른 입력들: 맨 앞 앱, 이벤트 파일(AI 작업 끝·테스트 주입), 구글 캘린더."""
 import json
 import os
+import re
 import subprocess
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -24,7 +26,9 @@ def front_bundle():
     except Exception:
         return ""
     # 출력 예: "CFBundleIdentifier"="com.kakao.KakaoTalkMac"
-    return out.split("=", 1)[1].strip().strip('"').lower() if "=" in out else ""
+    # macOS 27: 여러 줄 중 한 줄이 bundleID="com.kakao.KakaoTalkMac" (뒤에 bundle path 등이 더 붙음)
+    m = re.search(r'(?:CFBundleIdentifier"?|bundleID)\s*=\s*"([^"]+)"', out, re.I)
+    return m.group(1).lower() if m else ""
 
 
 def chrome_on_gmail():
@@ -156,9 +160,12 @@ class EventTail:
 
 # ─────────── 구글 캘린더 (비공개 iCal 주소) ───────────
 class Calendar:
-    def __init__(self):
+    def __init__(self, log=print):
+        self.log = log
         self.events = []
-        self.fetched = 0
+        self.next_fetch = 0
+        self.busy = False
+        self.failed = False
         self.done = set()
 
     def _fetch(self, url):
@@ -177,26 +184,45 @@ class Calendar:
             evs.append((start, str(e.get("SUMMARY", "일정")), str(e.get("UID", "")) + start.isoformat()))
         return evs
 
+    def _refresh(self, url):
+        """따로 도는 스레드에서 가져옴 (인터넷이 느려도 카톡 알림이 밀리지 않게)"""
+        try:
+            self.events = self._fetch(url)
+            if self.failed:
+                self.log("캘린더 다시 가져옴")
+            self.failed = False
+        except Exception as e:
+            if not self.failed:                  # 끊긴 동안 매번 찍지 않고 처음 한 번만
+                self.log("캘린더 가져오기 실패 (계속 다시 시도):", e)
+            self.failed = True
+        finally:
+            self.busy = False
+
     def poll(self, cfg):
-        """알릴 일정 → [(분, 시작 datetime, 제목)]"""
+        """알릴 일정 → [(남은 분, 시작 datetime, 제목)]"""
         url = cfg.get("gcal_ics")
         if not url:
             return []
-        if time.time() - self.fetched > 300:
-            try:
-                self.events = self._fetch(url)
-                self.fetched = time.time()
-            except Exception as e:
-                print("[calendar] 가져오기 실패:", e)
-                self.fetched = time.time() - 240          # 1분 뒤 다시
-        now = datetime.now(timezone.utc)
+        if time.time() >= self.next_fetch and not self.busy:
+            self.next_fetch = time.time() + max(10, cfg.get("calendar_every_secs", 30))
+            self.busy = True
+            threading.Thread(target=self._refresh, args=(url,), daemon=True).start()
+        return self.due(cfg.get("calendar_before_mins", [30, 10]))
+
+    def due(self, befores, now=None):
+        """30분·10분 전에 알림. 그 시각을 이미 지나서 알게 된 일정(방금 등록, 맥이 자다 깸)은
+        바로 한 번 '실제 남은 시간' 으로 알리고, 남은 시각은 원래대로 또 알림."""
+        now = now or datetime.now(timezone.utc)
         out = []
         for start, title, uid in self.events:
             mins = (start - now).total_seconds() / 60
-            for before in cfg.get("calendar_before_mins", [30, 10]):
-                key = f"{uid}:{before}"
-                # before 분 전 ~ (before-2)분 전 사이에 한 번 (맥이 잠깐 잠들었다 깨도 놓치지 않게)
-                if before - 2 <= mins <= before + 0.25 and key not in self.done:
-                    self.done.add(key)
-                    out.append((before, start, title))
+            if mins <= 0:
+                continue
+            due = [b for b in befores if mins <= b and f"{uid}:{b}" not in self.done]
+            if not due:
+                continue
+            if mins < min(due) - 2:              # 늦은 알림: 2분 안에 올 다음 알림과는 합침 (11분 → 10분 연달아 안 뜨게)
+                due += [b for b in befores if mins - 2 <= b < mins]
+            self.done.update(f"{uid}:{b}" for b in due)
+            out.append((max(1, round(mins)), start, title))
         return out
